@@ -113,6 +113,13 @@ const CATEGORIES_WITHOUT_DIMENSIONS = ["Business For Sale","Commercial Real Esta
 const CATEGORIES_WITHOUT_STOCK = ["Business For Sale","Cars & Trucks","Commercial Real Estate","Residential Real Estate","Stay With Us","Building Materials"];
 const CATEGORIES_WITHOUT_BRAND = ["Business For Sale","Cars & Trucks","Commercial Real Estate","Residential Real Estate","Stay With Us","Building Materials"];
 
+/** Older names of current form fields (schema key → saved labels), so renamed fields still prefill. */
+const LEGACY_ATTRIBUTE_ALIASES: Record<string, string[]> = {
+  model_number: ["Model", "Model No", "Model No."],
+  year: ["Year Made", "Year of Manufacture"],
+  product_type: ["Part Type"],
+};
+
 // ============ SEARCHABLE SELECT ============
 /** Schema fields the wizard already collects — hide from the generic attributes block. */
 function bfsSchemaAttrSupersededByWizard(attr: any): boolean {
@@ -227,7 +234,7 @@ const EditProduct = () => {
     if (!isBusinessForSale) return [];
     return nonVariantAttributes
       .map((attr: any, index: number) => ({ attr, index }))
-      .filter(({ attr }) => !bfsSchemaAttrSupersededByWizard(attr));
+      .filter(({ attr }) => !attr.legacy && !bfsSchemaAttrSupersededByWizard(attr));
   }, [isBusinessForSale, nonVariantAttributes]);
 
   // Total image count (existing + new uploads)
@@ -406,19 +413,38 @@ const EditProduct = () => {
       if (!schemaResult.error && schemaResult.data) {
         const fields = schemaResult.data.fields || [];
 
-        // Build lookup: attribute name (lowercase) → value
-        const existingMap = new Map<string, string>();
+        // Saved attributes are keyed by the label they had when the listing was saved. A category's
+        // form can change after that, so match loosely (case, spaces, punctuation, a few known
+        // renames) and keep anything that still doesn't fit as a "legacy" attribute below, so it
+        // is shown and saved back instead of being silently dropped (the backend replaces the
+        // whole attribute list on save).
+        const normalizeName = (s: string) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const existingByNorm = new Map<string, { name: string; value: string; additional_price?: number }>();
         existingAttrs.forEach((a) => {
-          if (a.name) existingMap.set(a.name.toLowerCase(), a.value ?? "");
+          if (a.name && !existingByNorm.has(normalizeName(a.name))) existingByNorm.set(normalizeName(a.name), a);
         });
+        const consumed = new Set<string>();
 
         const resolveExistingVal = (field: any): string | undefined => {
-          const label = (field.label || "").toLowerCase();
-          const key = (field.key || "").toLowerCase();
-          const keyAsLabel = key.replace(/_/g, " ");
-          if (label && existingMap.has(label)) return existingMap.get(label);
-          if (keyAsLabel && existingMap.has(keyAsLabel)) return existingMap.get(keyAsLabel);
-          if (key && existingMap.has(key)) return existingMap.get(key);
+          const candidates = [field.label, field.key, ...(LEGACY_ATTRIBUTE_ALIASES[field.key] || [])]
+            .filter(Boolean)
+            .map(normalizeName);
+          for (const norm of candidates) {
+            const hit = existingByNorm.get(norm);
+            if (!hit || consumed.has(norm)) continue;
+            const raw = hit.value ?? "";
+            // A select can only show one of its options; a value that isn't one stays a legacy attribute.
+            if (field.type === "select" && raw !== "") {
+              const option = (field.options || []).find(
+                (o: string) => String(o).toLowerCase() === String(raw).toLowerCase()
+              );
+              if (!option) continue;
+              consumed.add(norm);
+              return option;
+            }
+            consumed.add(norm);
+            return raw;
+          }
           return undefined;
         };
 
@@ -477,7 +503,24 @@ const EditProduct = () => {
             return rank(a) - rank(b);
           });
 
-        setNonVariantAttributes(schemaAttributes);
+        // Saved values with no matching field in the current form (renamed or removed fields).
+        const legacyAttributes = Array.from(existingByNorm.entries())
+          .filter(([norm, a]) => !consumed.has(norm) && String(a.value ?? "").trim() !== "")
+          .map(([norm, a]) => ({
+            name: a.name,
+            key: `legacy__${norm}`,
+            value: String(a.value ?? ""),
+            data_type: "text",
+            options: [],
+            required: false,
+            placeholder: "",
+            suffix: "",
+            section: "legacy",
+            legacy: true,
+            additional_price: a.additional_price || 0,
+          }));
+
+        setNonVariantAttributes([...schemaAttributes, ...legacyAttributes]);
         setAllowedAttributes(schemaAttributes);
         setVariantAttributes([]);
       }
@@ -1032,15 +1075,62 @@ const EditProduct = () => {
   );
 
   const visibleNonVariantAttributes = useMemo(
-    () => filterVisibleAdvancedAttributes(selectedSubcategory, nonVariantAttributes),
+    () =>
+      filterVisibleAdvancedAttributes(
+        selectedSubcategory,
+        nonVariantAttributes.filter((a: any) => !a.legacy)
+      ),
     [selectedSubcategory, nonVariantAttributes]
   );
+
+  const legacyAttributes = useMemo(
+    () => nonVariantAttributes.filter((a: any) => a.legacy),
+    [nonVariantAttributes]
+  );
+
+  const removeLegacyAttribute = (key: string) =>
+    setNonVariantAttributes((prev) => prev.filter((a: any) => a.key !== key));
+
+  /** Saved details whose field was renamed or removed from this category's form. Saved back unless removed. */
+  const renderLegacyAttributes = () => {
+    if (legacyAttributes.length === 0) return null;
+    return (
+      <div className="premium-card p-6">
+        <div className="mb-5">
+          <h3 className="font-semibold text-surface-900 dark:text-white">Details from the earlier form</h3>
+          <p className="text-sm text-surface-500">
+            This listing was saved before the form for its category changed. These details are kept and saved with
+            the listing. Edit them, or remove any that no longer apply.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {legacyAttributes.map((attr: any) => (
+            <div key={attr.key} className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-sm font-medium text-surface-700 dark:text-surface-300">{attr.name}</label>
+                <button
+                  type="button"
+                  onClick={() => removeLegacyAttribute(attr.key)}
+                  className="text-xs font-medium text-surface-500 hover:text-red-500 transition-colors"
+                  aria-label={`Remove ${attr.name}`}
+                >
+                  Remove
+                </button>
+              </div>
+              {renderAttributeInput(attr, false, nonVariantAttributes.findIndex((a: any) => a.key === attr.key))}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   // Attributes step content
   const renderAttributesStep = () => (
     <div className="space-y-8 animate-fadeIn">
       {renderGroupedAttributes(variantAttributes, true, "Product Variants", "Configure variant-specific details", "bg-gradient-pink", SparklesIcon)}
       {renderGroupedAttributes(visibleNonVariantAttributes, false, "Specifications", "Additional product details", "bg-gradient-purple", TagIcon)}
+      {renderLegacyAttributes()}
       <div className="premium-card p-6">
         <div className="flex items-center gap-3 mb-6">
           <div className="w-10 h-10 rounded-xl bg-gradient-blue flex items-center justify-center text-white"><TagIcon /></div>
