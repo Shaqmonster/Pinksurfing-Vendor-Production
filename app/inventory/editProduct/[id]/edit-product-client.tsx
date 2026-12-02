@@ -14,7 +14,7 @@ import {
 import { Product } from "@/types/product";
 import { useParams, useRouter } from "next/navigation";
 import { resolveStaticRouteId } from "@/utils/staticRouteId";
-import { ToastContainer, toast } from "react-toastify";
+import { toast } from "react-toastify";
 // @ts-ignore
 import "react-toastify/dist/ReactToastify.css";
 import { Loader2 } from "@/components/common/Loader";
@@ -1818,7 +1818,6 @@ const EditProduct = () => {
       </div>
       )}
 
-      <ToastContainer position="top-right" autoClose={3000} />
     </div>
   );
 };

@@ -9,7 +9,7 @@ import {
 } from "@/lib/api/products";
 import { Product } from "@/types/product";
 import { useRouter } from "next/navigation";
-import { ToastContainer, toast } from "react-toastify";
+import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { Loader2 } from "@/components/common/Loader";
 import dynamic from "next/dynamic";
@@ -2321,7 +2321,6 @@ const AddProducts = () => {
       </div>
       )}
 
-      <ToastContainer position="top-right" autoClose={3000} />
     </div>
   );
 };
