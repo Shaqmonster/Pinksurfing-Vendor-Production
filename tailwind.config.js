@@ -398,7 +398,10 @@ module.exports = {
         shimmer: "shimmer 1.4s linear infinite",
         float: "float 3s ease-in-out infinite",
         "pulse-slow": "pulse 3s ease-in-out infinite",
-        fadeIn: "fadeIn 0.25s cubic-bezier(0, 0, 0.2, 1) forwards",
+        // "backwards", not "forwards": a held final frame keeps a transform on the element, which makes it
+        // the containing block for position:fixed children, so full-screen loaders/modals inside the page
+        // wrapper (app/layout.tsx) were sized and centred to the wrapper instead of the screen.
+        fadeIn: "fadeIn 0.25s cubic-bezier(0, 0, 0.2, 1) backwards",
         slideIn: "slideIn 0.25s cubic-bezier(0, 0, 0.2, 1) forwards",
         slideUp: "slideUp 0.25s cubic-bezier(0, 0, 0.2, 1) forwards",
         scaleIn: "scaleIn 0.25s cubic-bezier(0, 0, 0.2, 1) forwards",
